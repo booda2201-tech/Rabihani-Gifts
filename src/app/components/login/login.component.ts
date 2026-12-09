@@ -1,6 +1,14 @@
 import { Component } from '@angular/core';
 import { Router } from '@angular/router';
-import { ApiService } from '../../services/api.service';
+import { of } from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs/operators';
+import { ApiService, type AuthResponse } from '../../services/api.service';
+import {
+  mapAssignmentBranches,
+  mapLoginBranches,
+  ScannerSessionService,
+  type ScannerBranch
+} from '../../services/scanner-session.service';
 import Swal from 'sweetalert2';
 
 @Component({
@@ -9,55 +17,101 @@ import Swal from 'sweetalert2';
   styleUrls: ['./login.component.scss']
 })
 export class LoginComponent {
-  // الحقول مطابقة للـ Postman (emailOrPhone, password)
   loginData = { emailOrPhone: '', password: '' };
   isLoggingIn = false;
 
-  constructor(private apiService: ApiService, private router: Router) {}
+  constructor(
+    private apiService: ApiService,
+    private session: ScannerSessionService,
+    private router: Router
+  ) {}
 
   onLogin() {
-    // التحقق من إدخال البيانات أولاً
     if (!this.loginData.emailOrPhone || !this.loginData.password) {
       Swal.fire('تنبيه', 'يرجى إدخال اسم المستخدم وكلمة المرور', 'warning');
       return;
     }
 
     this.isLoggingIn = true;
+    // Clear any previous session so a stale token cannot interfere.
+    this.session.clear();
 
-    // --- وضع التجربة (اختياري) ---
-    if (this.loginData.emailOrPhone === 'admin' && this.loginData.password === 'admin') {
-      this.handleSuccess('dummy-token', 'أدمن (تجربة)');
-      return;
-    }
+    this.apiService.login({
+      emailOrPhone: this.loginData.emailOrPhone.trim(),
+      password: this.loginData.password
+    }).pipe(
+      switchMap((auth) => {
+        if (!auth?.token) {
+          throw new Error('لم يتم إرجاع توكن الدخول');
+        }
 
-    // --- الدخول الفعلي عبر الـ API الحقيقي ---
-    this.apiService.login(this.loginData).subscribe({
-      next: (data) => {
-        // الـ Response الحقيقي بيحتوي على token و fullName
-        this.handleSuccess(data.token, data.fullName);
+        this.session.saveAuth(auth);
+        return this.loadBranches(auth).pipe(
+          map((branches) => ({ auth, branches }))
+        );
+      })
+    ).subscribe({
+      next: ({ auth, branches }) => {
+        this.session.setBranches(branches);
+        this.isLoggingIn = false;
+
+        if (!branches.length) {
+          Swal.fire(
+            'تنبيه',
+            'تم تسجيل الدخول، لكن لا يوجد فرع نشط مرتبط بهذا الحساب.',
+            'warning'
+          ).then(() => this.router.navigate(['/home']));
+          return;
+        }
+
+        Swal.fire({
+          title: `أهلاً بك يا ${auth.fullName || 'الكاشير'}`,
+          text: 'تم تسجيل الدخول بنجاح',
+          icon: 'success',
+          timer: 1200,
+          showConfirmButton: false
+        }).then(() => this.router.navigate(['/home']));
       },
       error: (err) => {
         this.isLoggingIn = false;
-        console.error('Login Error:', err);
-        // إظهار رسالة خطأ بناءً على رد السيرفر
-        const errMsg = err.error?.message || 'بيانات الدخول غير صحيحة';
-        Swal.fire('فشل الدخول', errMsg, 'error');
+        Swal.fire('فشل الدخول', readLoginError(err), 'error');
       }
     });
   }
 
-  // وظيفة موحدة لمعالجة النجاح
-  private handleSuccess(token: string, name: string) {
-    localStorage.setItem('adminToken', token);
+  private loadBranches(auth: AuthResponse) {
+    const fromLogin = mapLoginBranches(auth.branches);
+    if (fromLogin.length) {
+      return of(fromLogin);
+    }
 
-    Swal.fire({
-      title: `أهلاً بك يا ${name}`,
-      text: 'تم تسجيل الدخول بنجاح',
-      icon: 'success',
-      timer: 1500,
-      showConfirmButton: false
-    }).then(() => {
-      this.router.navigate(['/home']);
-    });
+    if (!auth.userId) {
+      return of([] as ScannerBranch[]);
+    }
+
+    return this.apiService.getScannerAssignments(auth.userId, true).pipe(
+      map((assignments) => mapAssignmentBranches(assignments || [])),
+      catchError(() => of([] as ScannerBranch[]))
+    );
   }
+}
+
+function readLoginError(err: any): string {
+  const payload = err?.error;
+  if (typeof payload === 'string' && payload.trim()) {
+    return payload.trim();
+  }
+  if (payload?.message) {
+    return String(payload.message);
+  }
+  if (payload?.title) {
+    return String(payload.title);
+  }
+  if (err?.status === 401 || err?.status === 403) {
+    return 'البريد أو رقم التليفون أو كلمة المرور غير صحيحة';
+  }
+  if (err?.status === 0) {
+    return 'تعذر الاتصال بالسيرفر. تأكد من الإنترنت وحاول مرة أخرى.';
+  }
+  return err?.message || 'بيانات الدخول غير صحيحة';
 }

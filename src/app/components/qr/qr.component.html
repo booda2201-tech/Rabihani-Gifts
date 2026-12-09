@@ -1,139 +1,237 @@
 <div class="container-fluid qr-page">
   <div class="qr-card">
+    <div class="branch-bar" *ngIf="branches.length">
+      <div class="branch-badge" *ngIf="branches.length === 1 && selectedBranch">
+        <i class="bi bi-shop"></i>
+        <div>
+          <small>الفرع</small>
+          <strong>{{ selectedBranch.branchName }}</strong>
+          <span *ngIf="selectedBranch.companyName">{{ selectedBranch.companyName }}</span>
+        </div>
+      </div>
+
+      <div class="branch-dropdown" *ngIf="branches.length > 1" (click)="$event.stopPropagation()">
+        <button type="button" class="branch-trigger" (click)="toggleBranchMenu($event)">
+          <i class="bi bi-geo-alt-fill"></i>
+          <div class="branch-trigger-text">
+            <small>الفرع</small>
+            <strong>{{ selectedBranch?.branchName || 'اختر الفرع' }}</strong>
+          </div>
+          <i class="bi" [class.bi-chevron-up]="branchMenuOpen" [class.bi-chevron-down]="!branchMenuOpen"></i>
+        </button>
+        <div class="branch-menu" *ngIf="branchMenuOpen">
+          <button
+            type="button"
+            class="branch-option"
+            *ngFor="let branch of branches"
+            [class.active]="branch.branchId === selectedBranch?.branchId"
+            (click)="selectBranch(branch.branchId, $event)"
+          >
+            <strong>{{ branch.branchName }}</strong>
+            <span *ngIf="branch.companyName">{{ branch.companyName }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div class="top-icon">
       <i class="bi bi-qr-code-scan"></i>
     </div>
 
     <h1>إضافة النقاط</h1>
-    <p class="subtitle">امسح كود العميل، وبعدين صوّر فاتورة فورتو أو بابل مرة واحدة</p>
+    <p class="subtitle">امسح كود العميل، سجّل رقم الفاتورة والمبلغ، وصوّر الفاتورة</p>
 
-    <div class="steps">
-      <div class="step" [class.active]="!customerScanned" [class.done]="customerScanned">
+    <div class="steps" *ngIf="!claimResult">
+      <div class="step" [class.active]="!customerReady" [class.done]="customerReady">
         <span>1</span> مسح العميل
       </div>
-      <div class="step" [class.active]="customerScanned">
-        <span>2</span> تصوير الفاتورة
+      <div class="step" [class.active]="customerReady">
+        <span>2</span> بيانات الفاتورة
       </div>
     </div>
 
-    <div class="scanner-section" *ngIf="!customerScanned">
+    <!-- Result -->
+    <div class="result-screen" *ngIf="claimResult">
+      <div class="result-icon" [class.duplicate]="claimResult.alreadyProcessed">
+        <i class="bi" [class.bi-check2-circle]="!claimResult.alreadyProcessed" [class.bi-info-circle]="claimResult.alreadyProcessed"></i>
+      </div>
+      <h2>{{ claimResult.alreadyProcessed ? 'تم تسجيل هذه الفاتورة مسبقاً' : 'تم تسجيل الفاتورة' }}</h2>
+      <p class="result-name">{{ displayName || currentCode }}</p>
+
+      <div class="result-grid">
+        <div class="result-item">
+          <span>النقاط المضافة</span>
+          <strong>{{ claimResult.pointsAdded }}</strong>
+        </div>
+        <div class="result-item">
+          <span>الرصيد الحالي</span>
+          <strong>{{ claimResult.currentBalance }}</strong>
+        </div>
+      </div>
+
+      <p class="already-note" *ngIf="claimResult.alreadyProcessed">
+        لم تُضف نقاط جديدة لأن الفاتورة مسجّلة من قبل بنفس مفتاح التكرار.
+      </p>
+
+      <button type="button" class="btn-next" (click)="nextCustomer()">
+        <i class="bi bi-person-plus"></i> العميل التالي
+      </button>
+    </div>
+
+    <!-- Step 1: Scan -->
+    <div class="scanner-section" *ngIf="!customerReady && !claimResult">
       <div class="video-wrapper" [style.display]="isScanning ? 'block' : 'none'">
-        <video #video playsinline class="qr-video"></video>
+        <video #video playsinline muted class="qr-video"></video>
         <div class="scanner-overlay"></div>
       </div>
 
-      <div class="placeholder-box" *ngIf="!isScanning">
+      <div class="placeholder-box" *ngIf="!isScanning && !isResolving">
         <i class="bi bi-qr-code"></i>
         <span>امسح رمز QR الخاص بالعميل</span>
       </div>
 
-      <button *ngIf="!isScanning" (click)="startScanning()" class="btn-camera mt-3">
-        <i class="bi bi-camera-fill"></i> تشغيل الكاميرا لمسح العميل
+      <div class="analyze-status" *ngIf="isResolving">
+        <div class="spinner"></div>
+        <span>جاري التعرف على العميل...</span>
+      </div>
+
+      <div class="analyze-error" *ngIf="formError && !isScanning && !isResolving">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <span>{{ formError }}</span>
+      </div>
+
+      <div class="manual-code" *ngIf="!isScanning && !isResolving">
+        <label for="manualCode">أو اكتب كود العميل يدويًا</label>
+        <div class="manual-row">
+          <input
+            id="manualCode"
+            type="text"
+            autocomplete="off"
+            [(ngModel)]="manualCode"
+            placeholder="publicCode"
+            (keyup.enter)="submitManualCode()"
+          >
+          <button type="button" class="btn-manual" (click)="submitManualCode()">تأكيد</button>
+        </div>
+      </div>
+
+      <button *ngIf="!isScanning && !isResolving" (click)="startScanning()" class="btn-camera mt-3">
+        <i class="bi bi-camera-fill"></i>
+        {{ formError ? 'إعادة المسح' : 'تشغيل الكاميرا لمسح العميل' }}
       </button>
     </div>
 
-    <div class="invoice-section" *ngIf="customerScanned">
+    <!-- Step 2: Form -->
+    <div class="invoice-section" *ngIf="customerReady">
       <div class="customer-chip">
         <div class="customer-info">
           <small>بيانات العميل</small>
-          <strong class="customer-name" *ngIf="customer?.name">{{ customer?.name }}</strong>
-          <div class="customer-fields" *ngIf="customer?.fields?.length">
-            <div class="field" *ngFor="let field of customer?.fields">
-              <span>{{ field.label }}</span>
-              <b>{{ field.value }}</b>
-            </div>
-          </div>
-          <strong class="customer-code" *ngIf="!customer?.name && !customer?.fields?.length">{{ currentCode }}</strong>
+          <strong class="customer-name">{{ displayName || currentCode }}</strong>
         </div>
-        <button type="button" class="btn-rescan" (click)="rescanCustomer()" [disabled]="isAnalyzing || isSubmitting">
+        <button type="button" class="btn-rescan" (click)="rescanCustomer()" [disabled]="isSubmitting || isCompressing">
           إعادة المسح
         </button>
       </div>
 
-      <div class="invoice-actions" *ngIf="!invoicePreview && !isCapturingInvoice">
-        <p class="capture-hint">هتفتح كاميرا الموبايل. صوّر الفاتورة مرة واحدة والورقة ظاهرة.</p>
-        <button type="button" class="btn-camera" (click)="photographInvoice()" [disabled]="isAnalyzing || isSubmitting">
-          <i class="bi bi-camera-fill"></i> تصوير الفاتورة
-        </button>
-      </div>
-
-      <div class="scanner-section invoice-camera" *ngIf="isCapturingInvoice && !phoneCameraPreferred">
-        <p class="capture-hint">حط الفاتورة جوا الإطار. قرّبها لحد ما الكتابة توضح، وبعدين اضغط زرار التصوير.</p>
-        <div class="video-wrapper">
-          <video #invoiceVideo autoplay muted playsinline webkit-playsinline class="qr-video" (click)="focusInvoice($event)"></video>
-          <div class="scanner-overlay invoice-frame" [style.width.%]="frameWidth" [style.height.%]="frameHeight">
-            <small>الفاتورة كلها جوا الإطار</small>
-          </div>
-          <p class="live-status" *ngIf="!cameraReady">جاري فتح الكاميرا...</p>
-        </div>
-        <div class="shutter-row">
-          <button type="button" class="btn-torch" *ngIf="torchAvailable" (click)="toggleTorch()">
-            {{ torchOn ? 'إطفاء الفلاش' : 'الفلاش' }}
-          </button>
-          <button type="button" class="shutter" (click)="captureInvoicePhoto()" [disabled]="!cameraReady" aria-label="تصوير الفاتورة">
-            <span></span>
-          </button>
-          <button type="button" class="btn-retake shutter-cancel" (click)="cancelInvoiceCamera()">
-            إلغاء
-          </button>
-        </div>
-      </div>
-
-      <input #phoneCamera class="phone-camera-input" type="file" accept="image/*" capture="environment" (change)="onPhoneCameraPhoto($event)">
-
-      <div class="invoice-preview-wrap" *ngIf="invoicePreview">
-        <img [src]="invoicePreview" alt="صورة الفاتورة" />
-        <p class="capture-hint">لو القراءة فشلت، صوّر تاني في إضاءة كويسة من غير ما تبعد أو تلزق زيادة.</p>
-        <button type="button" class="btn-retake" (click)="retakeInvoice()" [disabled]="isAnalyzing || isSubmitting">
-          <i class="bi bi-arrow-repeat"></i> إعادة تصوير الفاتورة
-        </button>
-      </div>
-
-      <div class="analyze-status" *ngIf="isAnalyzing">
-        <div class="spinner"></div>
-        <span>{{ analyzeStatus }}</span>
-        <small *ngIf="analyzeProgress">{{ analyzeProgress }}%</small>
-      </div>
-
-      <div class="analyze-error" *ngIf="analyzeError && !isAnalyzing">
-        <i class="bi bi-exclamation-triangle-fill"></i>
-        <span>{{ analyzeError }}</span>
-      </div>
-
-      <div class="invoice-result" *ngIf="analysis && !isAnalyzing && !analyzeError">
-        <div class="result-row" *ngIf="analysis.invoiceNumber">
-          <span>رقم الفاتورة</span>
-          <strong>{{ analysis.invoiceNumber }}</strong>
-        </div>
-        <div class="result-row" *ngIf="uploadedAt">
-          <span>تاريخ تصوير الفاتورة</span>
-          <strong>{{ uploadedAt }}</strong>
-        </div>
-        <div class="result-row" *ngIf="analysis.invoiceTotal">
-          <span>إجمالي الفاتورة</span>
-          <strong>{{ analysis.invoiceTotal | number: '1.2-2' }} ج.م</strong>
-        </div>
-        <div
-          class="result-row subtle"
-          *ngIf="analysis.totalAmount && analysis.paid && analysis.totalAmount !== analysis.invoiceTotal"
+      <div class="form-group">
+        <label for="invoiceNumber">رقم الفاتورة</label>
+        <input
+          #invoiceNumberInput
+          id="invoiceNumber"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          [ngModel]="invoiceNumber"
+          (ngModelChange)="onInvoiceNumberInput($event)"
+          placeholder="رقم الفاتورة"
+          [disabled]="isSubmitting"
         >
-          <span>الإجمالي قبل الخصم</span>
-          <strong>{{ analysis.totalAmount | number: '1.2-2' }} ج.م</strong>
+      </div>
+
+      <div class="form-group">
+        <label for="netAmount">صافي المبلغ</label>
+        <input
+          id="netAmount"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          [(ngModel)]="netAmount"
+          placeholder="0.00"
+          [disabled]="isSubmitting"
+        >
+      </div>
+
+      <div class="form-group">
+        <label>صورة الفاتورة</label>
+
+        <!-- Native phone camera -->
+        <input
+          #phoneCamera
+          class="phone-camera-input"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          (change)="onPhoneCameraPhoto($event)"
+        >
+
+        <!-- Gallery only (no capture) -->
+        <input
+          #galleryInput
+          class="phone-camera-input"
+          type="file"
+          accept="image/*"
+          (change)="onGalleryPhoto($event)"
+        >
+
+        <div class="invoice-preview-wrap" *ngIf="invoicePreview">
+          <img [src]="invoicePreview" alt="صورة الفاتورة" />
+          <button type="button" class="btn-retake" (click)="retakeInvoice()" [disabled]="isSubmitting || isCompressing">
+            <i class="bi bi-arrow-repeat"></i> إعادة التصوير
+          </button>
         </div>
-        <div class="result-row points">
-          <span>النقاط المستحقة</span>
-          <strong>{{ analysis.points }} نقطة</strong>
+
+        <div class="invoice-actions" *ngIf="!invoicePreview">
+          <button
+            type="button"
+            class="btn-camera"
+            (click)="openPhoneCamera()"
+            [disabled]="isSubmitting || isCompressing"
+          >
+            <i class="bi bi-camera-fill"></i> تصوير الفاتورة
+          </button>
+          <button
+            type="button"
+            class="btn-retake"
+            (click)="openGallery()"
+            [disabled]="isSubmitting || isCompressing"
+          >
+            <i class="bi bi-image"></i> من المعرض
+          </button>
         </div>
+
+        <div class="analyze-status" *ngIf="isCompressing">
+          <div class="spinner"></div>
+          <span>جاري تجهيز الصورة...</span>
+        </div>
+      </div>
+
+      <div class="analyze-error" *ngIf="formError">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        <span>{{ formError }}</span>
       </div>
 
       <button
-        *ngIf="invoicePreview"
+        type="button"
         class="btn-confirm mt-3"
-        (click)="sendPoints()"
-        [disabled]="!canSubmitPoints"
+        (click)="submitClaim()"
+        [disabled]="!canSubmit"
       >
-        <i class="bi bi-check2-all"></i> تأكيد إضافة النقاط
+        <span *ngIf="!isSubmitting"><i class="bi bi-check2-all"></i> تأكيد إضافة النقاط</span>
+        <span *ngIf="isSubmitting" class="submit-busy">
+          <span class="spinner light"></span> جاري الإرسال...
+        </span>
       </button>
     </div>
+
   </div>
 </div>

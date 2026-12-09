@@ -73,14 +73,23 @@
         "serve": {
           "builder": "@angular-devkit/build-angular:dev-server",
           "options": {
-            "proxyConfig": "proxy.conf.js"
+            "proxyConfig": "proxy.conf.js",
+            "host": "0.0.0.0",
+            "port": 4200,
+            "disableHostCheck": true,
+            "allowedHosts": ["all"]
           },
           "configurations": {
             "production": {
               "browserTarget": "Rabihani-Gifts-App:build:production"
             },
             "development": {
-              "browserTarget": "Rabihani-Gifts-App:build:development"
+              "browserTarget": "Rabihani-Gifts-App:build:development",
+              "proxyConfig": "proxy.conf.js",
+              "host": "0.0.0.0",
+              "port": 4200,
+              "disableHostCheck": true,
+              "allowedHosts": ["all"]
             }
           },
           "defaultConfiguration": "development"

@@ -1,16 +1,84 @@
 import { TestBed } from '@angular/core/testing';
-
+import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { ApiService } from './api.service';
 
 describe('ApiService', () => {
   let service: ApiService;
+  let http: HttpTestingController;
+  // In unit tests Angular runs in dev mode, so ApiService uses same-origin /api.
+  const baseUrl = '/api';
 
   beforeEach(() => {
-    TestBed.configureTestingModule({});
+    TestBed.configureTestingModule({
+      imports: [HttpClientTestingModule]
+    });
     service = TestBed.inject(ApiService);
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    http.verify();
   });
 
   it('should be created', () => {
     expect(service).toBeTruthy();
+  });
+
+  it('posts admin scanner login', () => {
+    service.login({ emailOrPhone: 'a@b.com', password: 'x' }).subscribe();
+    const req = http.expectOne(`${baseUrl}/Auth/adminScannerLogin`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ emailOrPhone: 'a@b.com', password: 'x' });
+    req.flush({ token: 't', userId: '1' });
+  });
+
+  it('resolves customer qr', () => {
+    service.resolveUserQr({ publicCode: 'CUST-1' }).subscribe();
+    const req = http.expectOne(`${baseUrl}/UserQr/resolve`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ publicCode: 'CUST-1' });
+    req.flush({ displayName: 'أحمد' });
+  });
+
+  it('creates invoice claim as multipart form-data with PascalCase keys', () => {
+    const blob = new Blob(['img'], { type: 'image/jpeg' });
+    service.createInvoiceClaim({
+      publicCode: 'CUST-1',
+      invoiceNumber: '123',
+      invoiceDate: '2026-12-08',
+      netAmount: 150.5,
+      invoiceImage: blob,
+      branchId: 9,
+      idempotencyKey: 'key-1',
+      imageFileName: 'invoice.jpg'
+    }).subscribe();
+
+    const req = http.expectOne(`${baseUrl}/InvoiceClaims`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body instanceof FormData).toBeTrue();
+    const form = req.request.body as FormData;
+    expect(form.get('PublicCode')).toBe('CUST-1');
+    expect(form.get('InvoiceNumber')).toBe('123');
+    expect(form.get('InvoiceDate')).toBe('2026-12-08');
+    expect(form.get('NetAmount')).toBe('150.5');
+    expect(form.get('BranchId')).toBe('9');
+    expect(form.get('IdempotencyKey')).toBe('key-1');
+    expect(form.get('InvoiceImage')).toBeTruthy();
+    expect(req.request.headers.has('Content-Type')).toBeFalse();
+    req.flush({
+      invoiceClaimId: 1,
+      pointsAdded: 30,
+      currentBalance: 130,
+      alreadyProcessed: false
+    });
+  });
+
+  it('loads active scanner assignments', () => {
+    service.getScannerAssignments('user-1', true).subscribe();
+    const req = http.expectOne((r) => r.url === `${baseUrl}/ScannerAssignments`);
+    expect(req.request.method).toBe('GET');
+    expect(req.request.params.get('scannerId')).toBe('user-1');
+    expect(req.request.params.get('isActive')).toBe('true');
+    req.flush([]);
   });
 });
