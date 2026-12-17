@@ -33,11 +33,13 @@ describe('ApiService', () => {
   });
 
   it('resolves customer qr', () => {
-    service.resolveUserQr({ publicCode: 'CUST-1' }).subscribe();
+    let name: string | null | undefined;
+    service.resolveUserQr({ publicCode: 'CUST-1' }).subscribe((res) => (name = res.displayName));
     const req = http.expectOne(`${baseUrl}/UserQr/resolve`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({ publicCode: 'CUST-1' });
-    req.flush({ displayName: 'أحمد' });
+    req.flush({ DisplayName: 'أحمد' });
+    expect(name).toBe('أحمد');
   });
 
   it('creates invoice claim as multipart form-data with PascalCase keys', () => {
@@ -71,6 +73,25 @@ describe('ApiService', () => {
       currentBalance: 130,
       alreadyProcessed: false
     });
+  });
+
+  it('submits an invoice claim without a branch', () => {
+    const blob = new Blob(['img'], { type: 'image/jpeg' });
+    service.createInvoiceClaim({
+      publicCode: 'CUST-1',
+      invoiceNumber: '9251',
+      invoiceDate: '2026-12-17',
+      netAmount: 126,
+      invoiceImage: blob,
+      idempotencyKey: 'key-2'
+    }).subscribe();
+
+    const req = http.expectOne(`${baseUrl}/InvoiceClaims`);
+    const form = req.request.body as FormData;
+    expect(form.get('PublicCode')).toBe('CUST-1');
+    expect(form.get('NetAmount')).toBe('126');
+    expect(form.has('BranchId')).toBeFalse();
+    req.flush({ invoiceClaimId: 2, pointsAdded: 10, currentBalance: 10, alreadyProcessed: false });
   });
 
   it('reads login branches when the API uses PascalCase', () => {

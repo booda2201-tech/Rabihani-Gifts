@@ -55,15 +55,6 @@ export class LoginComponent {
         this.session.setBranches(branches);
         this.isLoggingIn = false;
 
-        if (!branches.length) {
-          Swal.fire(
-            'تنبيه',
-            'تم تسجيل الدخول، لكن لا يوجد فرع نشط مرتبط بهذا الحساب.',
-            'warning'
-          ).then(() => this.router.navigate(['/home']));
-          return;
-        }
-
         Swal.fire({
           title: `أهلاً بك يا ${auth.fullName || 'الكاشير'}`,
           text: 'تم تسجيل الدخول بنجاح',

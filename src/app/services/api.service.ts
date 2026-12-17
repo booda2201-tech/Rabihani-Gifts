@@ -69,7 +69,7 @@ export interface InvoiceClaimForm {
   invoiceDate: string;
   netAmount: number;
   invoiceImage: Blob;
-  branchId: number;
+  branchId?: number | null;
   idempotencyKey: string;
   imageFileName?: string;
 }
@@ -125,9 +125,11 @@ export class ApiService {
   resolveUserQr(payload: UserQrResolveRequest): Observable<UserQrResolveResponse> {
     const code = String(payload.publicCode || '').trim();
     // OpenAPI: UserQrResolveRequest.publicCode (camelCase JSON)
-    return this.http.post<UserQrResolveResponse>(`${this.baseUrl}/UserQr/resolve`, {
-      publicCode: code
-    });
+    return this.http
+      .post<Record<string, unknown>>(`${this.baseUrl}/UserQr/resolve`, { publicCode: code })
+      .pipe(map((raw) => ({
+        displayName: textOrNull(raw?.['displayName'] ?? raw?.['DisplayName'])
+      })));
   }
 
   /**
@@ -145,7 +147,9 @@ export class ApiService {
       payload.invoiceImage,
       payload.imageFileName || 'invoice.jpg'
     );
-    form.append('BranchId', String(payload.branchId));
+    if (payload.branchId != null) {
+      form.append('BranchId', String(payload.branchId));
+    }
     form.append('IdempotencyKey', payload.idempotencyKey);
 
     return this.http.post<InvoiceClaimResponse>(`${this.baseUrl}/InvoiceClaims`, form);
@@ -220,6 +224,10 @@ export function normalizeAssignments(raw: unknown): ScannerAssignmentResponse[] 
     assignedAt: item?.assignedAt ?? item?.AssignedAt ?? '',
     assignedByUserId: item?.assignedByUserId ?? item?.AssignedByUserId ?? null
   }));
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function normalizeGiftValidateResponse(raw: any): GiftValidateResponse {

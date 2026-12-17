@@ -53,6 +53,7 @@ export class QrComponent implements OnInit, OnDestroy {
   private pendingScanValue = '';
   private pendingScanHits = 0;
   private branchesSub?: Subscription;
+  private resolveSub?: Subscription;
 
   constructor(
     private apiService: ApiService,
@@ -74,7 +75,6 @@ export class QrComponent implements OnInit, OnDestroy {
 
   get canSubmit(): boolean {
     return this.customerReady
-      && !!this.session.branchId
       && !!this.trimmedInvoiceNumber
       && this.parsedNetAmount != null
       && this.parsedNetAmount > 0
@@ -207,16 +207,34 @@ export class QrComponent implements OnInit, OnDestroy {
     }
 
     const profile = parseCustomerQr(raw);
+    const publicCode = profile.publicCode || raw;
     this.scanLocked = true;
     this.stopCamera();
     this.isScanning = false;
-    this.isResolving = false;
+    this.isResolving = true;
     this.formError = null;
     this.claimResult = null;
-    this.currentCode = profile.publicCode || raw;
-    this.displayName = profile.name?.trim() || this.currentCode;
+    this.currentCode = '';
+    this.displayName = null;
     this.manualCode = '';
     this.ensureIdempotencyKey();
+    this.changeDetector.detectChanges();
+    this.resolveCustomer(publicCode, profile.name?.trim() || '');
+  }
+
+  /** OpenAPI: POST /api/UserQr/resolve, then show displayName. A failed lookup still opens the invoice form. */
+  private resolveCustomer(publicCode: string, fallbackName: string): void {
+    this.resolveSub?.unsubscribe();
+    this.resolveSub = this.apiService.resolveUserQr({ publicCode }).subscribe({
+      next: (res) => this.openInvoiceForm(publicCode, res.displayName?.trim() || fallbackName),
+      error: () => this.openInvoiceForm(publicCode, fallbackName)
+    });
+  }
+
+  private openInvoiceForm(publicCode: string, name: string): void {
+    this.currentCode = publicCode;
+    this.displayName = name || publicCode;
+    this.isResolving = false;
     this.changeDetector.detectChanges();
     setTimeout(() => this.invoiceNumberInput?.nativeElement?.focus(), 60);
   }
@@ -233,6 +251,7 @@ export class QrComponent implements OnInit, OnDestroy {
   }
 
   rescanCustomer() {
+    this.resolveSub?.unsubscribe();
     this.resetClaimFields(false);
     this.currentCode = '';
     this.displayName = null;
@@ -320,7 +339,7 @@ export class QrComponent implements OnInit, OnDestroy {
   }
 
   submitClaim() {
-    if (!this.canSubmit || !this.invoiceBlob || this.session.branchId == null) {
+    if (!this.canSubmit || !this.invoiceBlob) {
       this.formError = this.validateFormMessage();
       return;
     }
@@ -361,6 +380,7 @@ export class QrComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.branchesSub?.unsubscribe();
+    this.resolveSub?.unsubscribe();
     this.stopCamera();
     if (this.invoicePreview) {
       URL.revokeObjectURL(this.invoicePreview);
@@ -404,11 +424,6 @@ export class QrComponent implements OnInit, OnDestroy {
   }
 
   private validateFormMessage(): string {
-    if (!this.session.branchId) {
-      return this.branches.length
-        ? 'اختر الفرع أولاً'
-        : 'لا يوجد فرع مرتبط بهذا الحساب، لذلك لا يمكن تأكيد النقاط.';
-    }
     if (!this.trimmedInvoiceNumber) {
       return 'أدخل رقم الفاتورة';
     }
@@ -440,6 +455,7 @@ export class QrComponent implements OnInit, OnDestroy {
   }
 
   private resetAll() {
+    this.resolveSub?.unsubscribe();
     this.stopCamera();
     this.isScanning = false;
     this.isResolving = false;
