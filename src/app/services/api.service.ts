@@ -1,9 +1,15 @@
 import { Injectable, isDevMode } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 
-/** Production/staging cashier API host. */
-export const API_BASE_URL = 'http://alhendalcompany-001-site2.stempurl.com/api';
+/**
+ * Live cashier + gifts API.
+ * Allows https://rabahni.com (CORS). The stempurl staging host is down (IIS 500.30).
+ */
+export const API_BASE_URL = 'https://api.rabahni.com/api';
+
+/** Same host. Kept separate so dev can proxy gifts on /gift-api. */
+export const GIFTS_API_BASE_URL = 'https://api.rabahni.com/api';
 
 export interface LoginRequest {
   emailOrPhone: string;
@@ -94,8 +100,9 @@ export interface InvoiceClaimResponse {
   providedIn: 'root'
 })
 export class ApiService {
-  // Dev uses same-origin /api (works with ngrok + proxy). Prod hits the staging host.
+  // Dev uses same-origin proxies. Prod hits absolute hosts.
   private baseUrl = isDevMode() ? '/api' : API_BASE_URL;
+  private giftsBaseUrl = isDevMode() ? '/gift-api' : GIFTS_API_BASE_URL;
 
   constructor(private http: HttpClient) {}
 
@@ -140,14 +147,45 @@ export class ApiService {
     return this.http.post<InvoiceClaimResponse>(`${this.baseUrl}/InvoiceClaims`, form);
   }
 
-  validateGift(phone: string, code: string): Observable<{ valid?: boolean; message?: string }> {
+  validateGift(phone: string, code: string): Observable<GiftValidateResponse> {
     const params = new HttpParams()
-      .set('phoneNumber', phone)
-      .set('code', code);
+      .set('phoneNumber', String(phone || '').trim())
+      .set('code', String(code || '').trim());
 
-    return this.http.get<{ valid?: boolean; message?: string }>(
-      `${this.baseUrl}/WinnerRedemption/validate`,
-      { params }
-    );
+    return this.http
+      .get<Record<string, unknown>>(`${this.giftsBaseUrl}/WinnerRedemption/validate`, { params })
+      .pipe(map((raw) => normalizeGiftValidateResponse(raw)));
   }
+}
+
+export interface GiftValidateResponse {
+  valid: boolean | null;
+  message: string | null;
+}
+
+function normalizeGiftValidateResponse(raw: any): GiftValidateResponse {
+  if (raw == null || typeof raw !== 'object') {
+    return { valid: null, message: null };
+  }
+
+  const validRaw = raw.valid ?? raw.Valid;
+  const messageRaw = raw.message ?? raw.Message;
+
+  let valid: boolean | null = null;
+  if (typeof validRaw === 'boolean') {
+    valid = validRaw;
+  } else if (typeof validRaw === 'string') {
+    if (/^(true|1|yes)$/i.test(validRaw.trim())) {
+      valid = true;
+    } else if (/^(false|0|no)$/i.test(validRaw.trim())) {
+      valid = false;
+    }
+  }
+
+  const message =
+    typeof messageRaw === 'string' && messageRaw.trim()
+      ? messageRaw.trim()
+      : null;
+
+  return { valid, message };
 }

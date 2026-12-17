@@ -81,4 +81,20 @@ describe('ApiService', () => {
     expect(req.request.params.get('isActive')).toBe('true');
     req.flush([]);
   });
+
+  it('validates gift codes against the gifts API host', () => {
+    let result: { valid: boolean | null; message: string | null } | undefined;
+    service.validateGift(' 01012345678 ', ' ABC ').subscribe((res) => (result = res));
+
+    const req = http.expectOne((r) => r.url === '/gift-api/WinnerRedemption/validate');
+    expect(req.request.method).toBe('GET');
+    expect(req.request.params.get('phoneNumber')).toBe('01012345678');
+    expect(req.request.params.get('code')).toBe('ABC');
+    req.flush({ Valid: false, Message: 'الكود غير صحيح أو لا يطابق رقم التليفون.' });
+
+    expect(result).toEqual({
+      valid: false,
+      message: 'الكود غير صحيح أو لا يطابق رقم التليفون.'
+    });
+  });
 });

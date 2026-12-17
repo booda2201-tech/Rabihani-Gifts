@@ -20,34 +20,81 @@ export class GiftsComponent {
   constructor(private apiService: ApiService) {}
 
   submitGift() {
-    if (!this.giftForm.phone || !this.giftForm.code) return;
+    if (this.isLoading) {
+      return;
+    }
 
-    this.isLoading = true;
+    const phone = this.giftForm.phone.trim();
+    const code = this.giftForm.code.trim();
+
     this.isSuccess = false;
     this.isError = false;
+    this.statusMessage = '';
 
-    this.apiService.validateGift(this.giftForm.phone, this.giftForm.code).subscribe({
+    if (!phone || !code) {
+      this.showError('ادخل رقم الهاتف وكود الهدية.');
+      return;
+    }
+
+    this.isLoading = true;
+    this.giftForm.phone = phone;
+    this.giftForm.code = code;
+
+    this.apiService.validateGift(phone, code).subscribe({
       next: (res) => {
         this.isLoading = false;
 
-        // فحص الرد الفعلي من السيرفر
-        if (res && res.valid === true) {
+        if (res.valid === true) {
           this.isSuccess = true;
-          // عرض رسالة الباك إند أو رسالة افتراضية للنجاح
-          this.statusMessage = res.message || 'تم التحقق من بياناتك بنجاح! 🎉';
-
-        } else if (res && res.valid === false) {
-          this.isError = true;
-          // عرض الرسالة اللي راجعة من السيرفر زي "الكود غير صحيح أو لا يطابق رقم التليفون"
-          this.statusMessage = res.message || 'عفواً، بيانات الهدية غير صحيحة ❌';
+          this.isError = false;
+          this.statusMessage = res.message || 'تم التحقق من بياناتك بنجاح.';
+          return;
         }
+
+        this.showError(
+          res.message ||
+            (res.valid === false
+              ? 'عفواً، بيانات الهدية غير صحيحة.'
+              : 'السيرفر رجّع رد غير متوقع. جرّب تاني أو راجع مع الدعم.')
+        );
       },
       error: (err) => {
         this.isLoading = false;
-        this.isError = true;
-        // ده في حالة إن السيرفر واقع أو فيه مشكلة في الإنترنت
-        this.statusMessage = 'حدث خطأ في الاتصال بالسيرفر، يرجى المحاولة لاحقاً.';
+        this.showError(readGiftApiError(err));
       }
     });
   }
+
+  private showError(message: string) {
+    this.isSuccess = false;
+    this.isError = true;
+    this.statusMessage = message;
+  }
+}
+
+function readGiftApiError(err: any): string {
+  if (err?.status === 401 || err?.status === 403) {
+    return 'انتهت صلاحية الجلسة. سجّل الدخول مرة أخرى.';
+  }
+
+  const payload = err?.error;
+  if (typeof payload === 'string' && payload.trim()) {
+    return payload.trim();
+  }
+  if (payload?.message) {
+    return String(payload.message);
+  }
+  if (payload?.Message) {
+    return String(payload.Message);
+  }
+  if (payload?.title) {
+    return String(payload.title);
+  }
+  if (err?.status === 0) {
+    return 'تعذر الاتصال بالسيرفر. تأكد من الإنترنت وحاول مرة أخرى.';
+  }
+  if (err?.status === 404) {
+    return 'مسار التحقق من الهدايا غير موجود على السيرفر.';
+  }
+  return 'حدث خطأ أثناء التحقق من الهدية. حاول مرة أخرى.';
 }

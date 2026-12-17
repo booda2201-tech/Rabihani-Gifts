@@ -92,8 +92,8 @@
       }
     }
 
-    .success-message, .error-message {
-      display: none;
+    .success-message,
+    .error-message {
       margin-top: 20px;
       padding: 12px;
       border-radius: 10px;
@@ -102,9 +102,20 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
+      line-height: 1.5;
+      white-space: pre-line;
     }
 
-    .success-message { background: rgba(16, 185, 129, 0.1); color: #10b981; }
-    .error-message { background: rgba(239, 68, 68, 0.1); color: #ef4444; }
+    .success-message {
+      background: rgba(16, 185, 129, 0.12);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .error-message {
+      background: rgba(239, 68, 68, 0.12);
+      color: #f87171;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
   }
 }

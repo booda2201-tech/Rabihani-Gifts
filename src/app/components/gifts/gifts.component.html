@@ -29,7 +29,7 @@
           />
         </div>
 
-        <button type="submit" class="submit-btn" [disabled]="isLoading">
+        <button type="submit" class="submit-btn" [disabled]="isLoading || !giftForm.phone.trim() || !giftForm.code.trim()">
           <span *ngIf="!isLoading">إرسال البيانات <i class="bi bi-arrow-left"></i></span>
           <span *ngIf="isLoading" class="spinner-border spinner-border-sm"></span>
         </button>
