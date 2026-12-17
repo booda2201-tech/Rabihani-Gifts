@@ -6,14 +6,10 @@ import {
   OnDestroy,
   ViewChild
 } from '@angular/core';
-import { Router } from '@angular/router';
-import { Observable, of, throwError } from 'rxjs';
-import { catchError, concatMap } from 'rxjs/operators';
-import { ApiService, type InvoiceClaimResponse, type UserQrResolveResponse } from '../../services/api.service';
+import { ApiService, type InvoiceClaimResponse } from '../../services/api.service';
 import { parseCustomerQr } from '../../services/customer-qr';
 import { createIdempotencyKey } from '../../services/idempotency';
 import { compressInvoiceImage } from '../../services/image-compress';
-import { buildPublicCodeCandidates } from '../../services/public-code';
 import { ScannerSessionService, type ScannerBranch } from '../../services/scanner-session.service';
 import jsQR from 'jsqr';
 
@@ -47,8 +43,6 @@ export class QrComponent implements OnDestroy {
   formError: string | null = null;
   claimResult: InvoiceClaimResponse | null = null;
   manualCode = '';
-  lastScannedPreview: string | null = null;
-  unresolvedCode: string | null = null;
 
   stream: MediaStream | null = null;
   animationId = 0;
@@ -59,8 +53,7 @@ export class QrComponent implements OnDestroy {
   constructor(
     private apiService: ApiService,
     private session: ScannerSessionService,
-    private changeDetector: ChangeDetectorRef,
-    private router: Router
+    private changeDetector: ChangeDetectorRef
   ) {}
 
   get branches(): ScannerBranch[] {
@@ -194,54 +187,31 @@ export class QrComponent implements OnDestroy {
     void this.onCodeResult(value);
   }
 
-  async onCodeResult(result: string) {
-    if (this.scanLocked || this.isResolving || this.currentCode) {
+  onCodeResult(result: string) {
+    if (this.scanLocked || this.isResolving || this.isSubmitting || this.currentCode) {
       return;
     }
 
-    const profile = parseCustomerQr(result);
-    const candidates = buildPublicCodeCandidates(result, profile.publicCode);
-
-    if (!candidates.length) {
+    const raw = String(result || '').trim();
+    if (!raw) {
       this.formError = 'كود العميل غير صالح';
+      this.changeDetector.detectChanges();
       return;
     }
 
+    const profile = parseCustomerQr(raw);
     this.scanLocked = true;
     this.stopCamera();
     this.isScanning = false;
-    this.isResolving = true;
+    this.isResolving = false;
     this.formError = null;
     this.claimResult = null;
-    this.lastScannedPreview = candidates[0];
-    console.info('[UserQr/resolve] candidates', candidates);
+    this.currentCode = raw;
+    this.displayName = profile.name?.trim() || profile.publicCode || raw;
+    this.manualCode = '';
+    this.ensureIdempotencyKey();
     this.changeDetector.detectChanges();
-
-    this.resolveCandidatesFallback(candidates, 0, null).subscribe({
-      next: ({ code, res }) => {
-        this.isResolving = false;
-        this.currentCode = code;
-        this.displayName = res.displayName?.trim() || profile.name || code;
-        this.manualCode = '';
-        this.ensureIdempotencyKey();
-        this.changeDetector.detectChanges();
-        setTimeout(() => this.invoiceNumberInput?.nativeElement?.focus(), 60);
-      },
-      error: (err) => {
-        this.isResolving = false;
-        this.scanLocked = false;
-        this.currentCode = '';
-        this.displayName = null;
-        this.unresolvedCode = candidates[0] || null;
-        this.formError = formatResolveError(err, this.unresolvedCode);
-        this.changeDetector.detectChanges();
-
-        if (err?.status === 401 || err?.status === 403) {
-          this.session.clear();
-          void this.router.navigate(['/login']);
-        }
-      }
-    });
+    setTimeout(() => this.invoiceNumberInput?.nativeElement?.focus(), 60);
   }
 
   submitManualCode() {
@@ -252,8 +222,7 @@ export class QrComponent implements OnDestroy {
     }
     this.pendingScanValue = '';
     this.pendingScanHits = 0;
-    this.unresolvedCode = null;
-    void this.onCodeResult(code);
+    this.onCodeResult(code);
   }
 
   rescanCustomer() {
@@ -263,8 +232,6 @@ export class QrComponent implements OnDestroy {
     this.claimResult = null;
     this.formError = null;
     this.manualCode = '';
-    this.lastScannedPreview = null;
-    this.unresolvedCode = null;
     this.scanLocked = false;
     this.regenerateIdempotencyKey();
     void this.startScanning();
@@ -385,28 +352,6 @@ export class QrComponent implements OnDestroy {
     }
   }
 
-  private resolveCandidatesFallback(
-    candidates: string[],
-    index: number,
-    lastError: any
-  ): Observable<{ code: string; res: UserQrResolveResponse }> {
-    if (index >= candidates.length) {
-      return throwError(() => lastError || new Error('تعذر التعرف على العميل'));
-    }
-
-    const code = candidates[index];
-    this.lastScannedPreview = code;
-    return this.apiService.resolveUserQr({ publicCode: code }).pipe(
-      concatMap((res) => of({ code, res })),
-      catchError((err) => {
-        const canRetry = (err?.status === 400 || err?.status === 404) && index + 1 < candidates.length;
-        return canRetry
-          ? this.resolveCandidatesFallback(candidates, index + 1, err)
-          : throwError(() => err);
-      })
-    );
-  }
-
   private async bindVideoStream(): Promise<void> {
     for (let attempt = 0; attempt < 12; attempt += 1) {
       this.changeDetector.detectChanges();
@@ -468,8 +413,6 @@ export class QrComponent implements OnDestroy {
     this.scanLocked = false;
     this.currentCode = '';
     this.displayName = null;
-    this.unresolvedCode = null;
-    this.lastScannedPreview = null;
     this.manualCode = '';
     this.claimResult = null;
     this.resetClaimFields(false);
@@ -503,10 +446,6 @@ function todayIsoDate(): string {
 }
 
 function readApiError(err: any, fallback: string): string {
-  if (err?.status === 401 || err?.status === 403) {
-    return 'انتهت صلاحية الجلسة. سجّل الدخول مرة أخرى.';
-  }
-
   const payload = err?.error;
   if (typeof payload === 'string' && payload.trim()) {
     return payload.trim();
@@ -529,17 +468,10 @@ function readApiError(err: any, fallback: string): string {
   if (err?.status === 0) {
     return 'تعذر الاتصال بالسيرفر. تأكد من الإنترنت وحاول مرة أخرى.';
   }
-  return err?.message || fallback;
-}
-
-function formatResolveError(err: any, scannedCode: string | null): string {
-  const message = readApiError(err, 'تعذر التعرف على العميل');
-  const status = err?.status ? `HTTP ${err.status}` : 'HTTP ?';
-  if (err?.status === 400 || /الكود غير صحيح/i.test(message)) {
-    const codeLine = scannedCode ? `\npublicCode: ${scannedCode}` : '';
-    return `الـ API رفض العميل (${status}).\nالطلب واصل للسيرفر، بس الكود مش موجود/مش مقبول عنده.${codeLine}\nابعت للمطور: POST /api/UserQr/resolve + الكود ده.`;
+  if (err?.status === 401 || err?.status === 403) {
+    return 'السيرفر رفض الطلب. الجلسة لسه موجودة، جرّب المسح تاني أو راجع الكود.';
   }
-  return `${message} (${status})`;
+  return err?.message || fallback;
 }
 
 function wait(ms: number): Promise<void> {
