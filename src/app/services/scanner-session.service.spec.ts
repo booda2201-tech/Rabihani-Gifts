@@ -41,6 +41,10 @@ describe('ScannerSessionService', () => {
       { branchId: 1, branchName: 'A', companyName: 'C', companyId: undefined }
     ]);
 
+    expect(mapLoginBranches([{ branchId: '9' as unknown as number, branchName: 'فرع', companyName: 'فورتو' }])).toEqual([
+      { branchId: 9, branchName: 'فرع', companyName: 'فورتو', companyId: undefined }
+    ]);
+
     expect(mapAssignmentBranches([
       {
         id: 1,

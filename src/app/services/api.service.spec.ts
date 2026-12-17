@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
-import { ApiService } from './api.service';
+import { ApiService, normalizeAssignments, normalizeAuthResponse } from './api.service';
 
 describe('ApiService', () => {
   let service: ApiService;
@@ -71,6 +71,27 @@ describe('ApiService', () => {
       currentBalance: 130,
       alreadyProcessed: false
     });
+  });
+
+  it('reads login branches when the API uses PascalCase', () => {
+    let auth: { token: string | null; userId: string | null; branches?: Array<{ branchId: number }> | null } | undefined;
+    service.login({ emailOrPhone: 'a', password: 'b' }).subscribe((res) => (auth = res));
+    const req = http.expectOne(`${baseUrl}/Auth/adminScannerLogin`);
+    req.flush({
+      Token: 't',
+      UserId: 'u1',
+      Branches: [{ BranchId: '4', BranchName: 'مدينة نصر', CompanyName: 'رابحاني', CompanyId: '2' }]
+    });
+    expect(auth?.token).toBe('t');
+    expect(auth?.userId).toBe('u1');
+    expect(auth?.branches?.[0].branchId).toBe(4);
+  });
+
+  it('reads scanner assignments from wrapped PascalCase payloads', () => {
+    expect(normalizeAssignments({
+      data: [{ BranchId: '5', BranchName: 'المعادي', CompanyName: 'رابحاني', CompanyId: 8, IsActive: true }]
+    })[0].branchId).toBe(5);
+    expect(normalizeAuthResponse({ Token: 'x', UserId: 'u' }).userId).toBe('u');
   });
 
   it('loads active scanner assignments', () => {

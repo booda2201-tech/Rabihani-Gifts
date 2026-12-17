@@ -24,7 +24,10 @@ const routes: Routes = [
 ];
 
 @NgModule({
-  imports: [RouterModule.forRoot(routes)],
+  // Hash URLs stay inside /gift/ on refresh.
+  // https://rabahni.com/gift/#/login
+  // The main site rewrite never sees the route, so it cannot replace this app.
+  imports: [RouterModule.forRoot(routes, { useHash: true })],
   exports: [RouterModule]
 })
 export class AppRoutingModule { }

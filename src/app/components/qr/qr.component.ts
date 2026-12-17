@@ -4,13 +4,16 @@ import {
   ElementRef,
   HostListener,
   OnDestroy,
+  OnInit,
   ViewChild
 } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { ApiService, type InvoiceClaimResponse } from '../../services/api.service';
+import { normalizeDigits, parseAmount } from '../../services/amount';
 import { parseCustomerQr } from '../../services/customer-qr';
 import { createIdempotencyKey } from '../../services/idempotency';
 import { compressInvoiceImage } from '../../services/image-compress';
-import { ScannerSessionService, type ScannerBranch } from '../../services/scanner-session.service';
+import { mapAssignmentBranches, ScannerSessionService, type ScannerBranch } from '../../services/scanner-session.service';
 import jsQR from 'jsqr';
 
 @Component({
@@ -18,7 +21,7 @@ import jsQR from 'jsqr';
   templateUrl: './qr.component.html',
   styleUrls: ['./qr.component.scss']
 })
-export class QrComponent implements OnDestroy {
+export class QrComponent implements OnInit, OnDestroy {
   @ViewChild('video') videoElement?: ElementRef<HTMLVideoElement>;
   @ViewChild('invoiceNumberInput') invoiceNumberInput?: ElementRef<HTMLInputElement>;
   @ViewChild('phoneCamera') phoneCamera?: ElementRef<HTMLInputElement>;
@@ -49,6 +52,7 @@ export class QrComponent implements OnDestroy {
   private scanLocked = false;
   private pendingScanValue = '';
   private pendingScanHits = 0;
+  private branchesSub?: Subscription;
 
   constructor(
     private apiService: ApiService,
@@ -85,12 +89,15 @@ export class QrComponent implements OnDestroy {
   }
 
   get parsedNetAmount(): number | null {
-    const raw = this.netAmount.replace(/,/g, '.').trim();
-    if (!raw) {
-      return null;
-    }
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : null;
+    return parseAmount(this.netAmount);
+  }
+
+  get submitBlocker(): string {
+    return this.validateFormMessage();
+  }
+
+  ngOnInit(): void {
+    this.ensureBranches();
   }
 
   @HostListener('document:click')
@@ -206,8 +213,8 @@ export class QrComponent implements OnDestroy {
     this.isResolving = false;
     this.formError = null;
     this.claimResult = null;
-    this.currentCode = raw;
-    this.displayName = profile.name?.trim() || profile.publicCode || raw;
+    this.currentCode = profile.publicCode || raw;
+    this.displayName = profile.name?.trim() || this.currentCode;
     this.manualCode = '';
     this.ensureIdempotencyKey();
     this.changeDetector.detectChanges();
@@ -238,7 +245,7 @@ export class QrComponent implements OnDestroy {
   }
 
   onInvoiceNumberInput(value: string) {
-    this.invoiceNumber = value.replace(/\s+/g, '');
+    this.invoiceNumber = normalizeDigits(value).replace(/\s+/g, '');
   }
 
   /** Opens the phone's native camera app (capture=environment). */
@@ -266,25 +273,30 @@ export class QrComponent implements OnDestroy {
   }
 
   async setInvoiceImage(file: File) {
-    if (!file.type.startsWith('image/')) {
+    const type = (file.type || '').toLowerCase();
+    if (type && type !== 'application/octet-stream' && !type.startsWith('image/')) {
       this.formError = 'يرجى اختيار صورة واضحة للفاتورة';
+      this.changeDetector.detectChanges();
       return;
     }
 
     this.isCompressing = true;
     this.formError = null;
+    this.changeDetector.detectChanges();
     try {
+      const compressed = await compressInvoiceImage(file, file.name || 'invoice.jpg');
       if (this.invoicePreview) {
         URL.revokeObjectURL(this.invoicePreview);
       }
-      const compressed = await compressInvoiceImage(file, file.name);
       this.invoiceBlob = compressed.blob;
       this.invoicePreview = compressed.previewUrl;
       this.invoiceFileName = compressed.fileName;
     } catch {
+      this.invoiceBlob = null;
       this.formError = 'تعذر تجهيز صورة الفاتورة. صوّرها مرة أخرى.';
     } finally {
       this.isCompressing = false;
+      this.changeDetector.detectChanges();
     }
   }
 
@@ -329,6 +341,7 @@ export class QrComponent implements OnDestroy {
       next: (res) => {
         this.isSubmitting = false;
         this.claimResult = res;
+        this.changeDetector.detectChanges();
       },
       error: (err) => {
         this.isSubmitting = false;
@@ -336,6 +349,7 @@ export class QrComponent implements OnDestroy {
         this.formError = /الكود غير صحيح|publiccode|public code/i.test(message)
           ? `السيرفر رفض كود العميل (${this.currentCode}). لازم يكون متسجل على سيرفر التجربة.`
           : message;
+        this.changeDetector.detectChanges();
       }
     });
   }
@@ -346,10 +360,27 @@ export class QrComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.branchesSub?.unsubscribe();
     this.stopCamera();
     if (this.invoicePreview) {
       URL.revokeObjectURL(this.invoicePreview);
     }
+  }
+
+  private ensureBranches(): void {
+    if (this.session.branches.length || !this.session.userId) {
+      return;
+    }
+
+    this.branchesSub = this.apiService.getScannerAssignments(this.session.userId, true).subscribe({
+      next: (rows) => {
+        const branches = mapAssignmentBranches(rows || []);
+        if (branches.length) {
+          this.session.setBranches(branches);
+          this.changeDetector.detectChanges();
+        }
+      }
+    });
   }
 
   private async bindVideoStream(): Promise<void> {
@@ -374,7 +405,9 @@ export class QrComponent implements OnDestroy {
 
   private validateFormMessage(): string {
     if (!this.session.branchId) {
-      return 'اختر الفرع أولاً';
+      return this.branches.length
+        ? 'اختر الفرع أولاً'
+        : 'لا يوجد فرع مرتبط بهذا الحساب، لذلك لا يمكن تأكيد النقاط.';
     }
     if (!this.trimmedInvoiceNumber) {
       return 'أدخل رقم الفاتورة';

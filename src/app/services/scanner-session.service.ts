@@ -170,30 +170,49 @@ export class ScannerSessionService {
   }
 }
 
-export function mapLoginBranches(branches: ScannerBranchDto[] | null | undefined): ScannerBranch[] {
+export function mapLoginBranches(branches: Array<ScannerBranchDto | Record<string, unknown>> | null | undefined): ScannerBranch[] {
   if (!branches?.length) {
     return [];
   }
 
   return branches
-    .filter((branch) => Number.isFinite(branch.branchId))
-    .map((branch) => ({
-      branchId: branch.branchId,
-      branchName: branch.branchName?.trim() || `فرع ${branch.branchId}`,
-      companyName: branch.companyName?.trim() || '',
-      companyId: branch.companyId
-    }));
+    .map((branch) => coerceBranch(branch))
+    .filter((branch): branch is ScannerBranch => branch != null);
 }
 
-export function mapAssignmentBranches(assignments: ScannerAssignmentResponse[]): ScannerBranch[] {
-  return assignments
-    .filter((item) => item.isActive !== false && Number.isFinite(item.branchId))
-    .map((item) => ({
-      branchId: item.branchId,
-      branchName: item.branchName?.trim() || `فرع ${item.branchId}`,
-      companyName: item.companyName?.trim() || '',
-      companyId: item.companyId
-    }));
+export function mapAssignmentBranches(assignments: Array<ScannerAssignmentResponse | Record<string, unknown>> | null | undefined): ScannerBranch[] {
+  return (assignments || [])
+    .filter((item) => {
+      const raw = item as Record<string, unknown>;
+      const active = raw?.['isActive'] ?? raw?.['IsActive'];
+      return active !== false;
+    })
+    .map((item) => coerceBranch(item))
+    .filter((branch): branch is ScannerBranch => branch != null);
+}
+
+function coerceBranch(raw: ScannerBranchDto | ScannerAssignmentResponse | Record<string, unknown> | null | undefined): ScannerBranch | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+
+  const record = raw as Record<string, unknown>;
+  const branchId = Number(record['branchId'] ?? record['BranchId']);
+  if (!Number.isFinite(branchId)) {
+    return null;
+  }
+
+  const branchName = String(record['branchName'] ?? record['BranchName'] ?? '').trim();
+  const companyName = String(record['companyName'] ?? record['CompanyName'] ?? '').trim();
+  const companyIdRaw = record['companyId'] ?? record['CompanyId'];
+  const companyId = companyIdRaw == null || companyIdRaw === '' ? undefined : Number(companyIdRaw);
+
+  return {
+    branchId,
+    branchName: branchName || `فرع ${branchId}`,
+    companyName,
+    companyId: companyId != null && Number.isFinite(companyId) ? companyId : undefined
+  };
 }
 
 function dedupeBranches(branches: ScannerBranch[]): ScannerBranch[] {

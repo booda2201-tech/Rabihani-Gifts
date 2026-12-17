@@ -107,7 +107,9 @@ export class ApiService {
   constructor(private http: HttpClient) {}
 
   login(payload: LoginRequest): Observable<AuthResponse> {
-    return this.http.post<AuthResponse>(`${this.baseUrl}/Auth/adminScannerLogin`, payload);
+    return this.http
+      .post<Record<string, unknown>>(`${this.baseUrl}/Auth/adminScannerLogin`, payload)
+      .pipe(map((raw) => normalizeAuthResponse(raw)));
   }
 
   getScannerAssignments(scannerId: string, isActive = true): Observable<ScannerAssignmentResponse[]> {
@@ -115,7 +117,9 @@ export class ApiService {
     if (isActive != null) {
       params = params.set('isActive', String(isActive));
     }
-    return this.http.get<ScannerAssignmentResponse[]>(`${this.baseUrl}/ScannerAssignments`, { params });
+    return this.http
+      .get<unknown>(`${this.baseUrl}/ScannerAssignments`, { params })
+      .pipe(map((raw) => normalizeAssignments(raw)));
   }
 
   resolveUserQr(payload: UserQrResolveRequest): Observable<UserQrResolveResponse> {
@@ -161,6 +165,61 @@ export class ApiService {
 export interface GiftValidateResponse {
   valid: boolean | null;
   message: string | null;
+}
+
+export function normalizeAuthResponse(raw: any): AuthResponse {
+  const branchesRaw = raw?.branches ?? raw?.Branches;
+  return {
+    token: raw?.token ?? raw?.Token ?? null,
+    userId: raw?.userId ?? raw?.UserId ?? null,
+    email: raw?.email ?? raw?.Email ?? null,
+    phoneNumber: raw?.phoneNumber ?? raw?.PhoneNumber ?? null,
+    fullName: raw?.fullName ?? raw?.FullName ?? null,
+    countryId: raw?.countryId ?? raw?.CountryId ?? null,
+    userName: raw?.userName ?? raw?.UserName ?? null,
+    role: raw?.role ?? raw?.Role ?? null,
+    points: Number(raw?.points ?? raw?.Points ?? 0),
+    winsCount: Number(raw?.winsCount ?? raw?.WinsCount ?? 0),
+    tier: raw?.tier ?? raw?.Tier,
+    tierName: raw?.tierName ?? raw?.TierName ?? null,
+    profileImageUrl: raw?.profileImageUrl ?? raw?.ProfileImageUrl ?? null,
+    expiresAt: raw?.expiresAt ?? raw?.ExpiresAt ?? '',
+    branches: Array.isArray(branchesRaw) ? branchesRaw.map(normalizeBranchDto) : null
+  };
+}
+
+function normalizeBranchDto(raw: any): ScannerBranchDto {
+  const companyIdRaw = raw?.companyId ?? raw?.CompanyId;
+  const companyId = companyIdRaw == null || companyIdRaw === '' ? undefined : Number(companyIdRaw);
+  return {
+    branchId: Number(raw?.branchId ?? raw?.BranchId),
+    branchName: raw?.branchName ?? raw?.BranchName ?? null,
+    companyName: raw?.companyName ?? raw?.CompanyName ?? null,
+    companyId: companyId != null && Number.isFinite(companyId) ? companyId : undefined
+  };
+}
+
+export function normalizeAssignments(raw: unknown): ScannerAssignmentResponse[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as any)?.items)
+      ? (raw as any).items
+      : Array.isArray((raw as any)?.data)
+        ? (raw as any).data
+        : [];
+
+  return rows.map((item: any) => ({
+    id: Number(item?.id ?? item?.Id ?? 0),
+    scannerId: item?.scannerId ?? item?.ScannerId ?? null,
+    scannerName: item?.scannerName ?? item?.ScannerName ?? null,
+    companyId: Number(item?.companyId ?? item?.CompanyId),
+    companyName: item?.companyName ?? item?.CompanyName ?? null,
+    branchId: Number(item?.branchId ?? item?.BranchId),
+    branchName: item?.branchName ?? item?.BranchName ?? null,
+    isActive: (item?.isActive ?? item?.IsActive) !== false,
+    assignedAt: item?.assignedAt ?? item?.AssignedAt ?? '',
+    assignedByUserId: item?.assignedByUserId ?? item?.AssignedByUserId ?? null
+  }));
 }
 
 function normalizeGiftValidateResponse(raw: any): GiftValidateResponse {

@@ -220,11 +220,15 @@
         <span>{{ formError }}</span>
       </div>
 
+      <p class="confirm-hint" *ngIf="invoicePreview && !canSubmit && !isSubmitting && !isCompressing">
+        {{ submitBlocker }}
+      </p>
+
       <button
         type="button"
         class="btn-confirm mt-3"
         (click)="submitClaim()"
-        [disabled]="!canSubmit"
+        [disabled]="isSubmitting || isCompressing"
       >
         <span *ngIf="!isSubmitting"><i class="bi bi-check2-all"></i> تأكيد إضافة النقاط</span>
         <span *ngIf="isSubmitting" class="submit-busy">

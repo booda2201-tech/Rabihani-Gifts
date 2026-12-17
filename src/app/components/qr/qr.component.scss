@@ -341,11 +341,21 @@
 }
 
 .phone-camera-input {
-  position: absolute;
+  position: fixed;
+  left: -10000px;
+  top: 0;
   width: 1px;
   height: 1px;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
+}
+
+.confirm-hint {
+  margin: 4px 0 0;
+  color: #fbbf24;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .invoice-actions {
